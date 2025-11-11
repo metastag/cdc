@@ -6,6 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import api from "@/lib/api";
 
 const Journal = () => {
   const navigate = useNavigate();
@@ -28,14 +29,27 @@ const Journal = () => {
     }
 
     setIsAnalyzing(true);
-    
-    // Simulate AI analysis (replace with actual API call)
-    setTimeout(() => {
-      setIsAnalyzing(false);
+    try {
+      // Call immediate analysis endpoint
+      const analysis = await api.analyzeText(inputText);
       toast.success("Analysis complete!");
-      // Navigate to results with the input text
-      navigate("/results", { state: { text: inputText } });
-    }, 2000);
+
+      // Fire-and-forget: persist the entry (backend will run background analysis if needed)
+      api.createEntry(inputText).catch((err) => {
+        // Non-fatal: just log
+        // eslint-disable-next-line no-console
+        console.warn("Failed to persist entry:", err);
+      });
+
+      // Navigate to results and pass analysis (so Results can render immediately)
+      navigate("/results", { state: { text: inputText, analysis } });
+    } catch (err: unknown) {
+      console.error(err);
+      const msg = err && typeof err === 'object' && 'message' in err ? (err as any).message : String(err);
+      toast.error(msg || "Failed to analyze text");
+    } finally {
+      setIsAnalyzing(false);
+    }
   };
 
   return (

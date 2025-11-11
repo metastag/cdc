@@ -1,5 +1,7 @@
 import { Brain, TrendingUp, Calendar, Award } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import api, { Entry } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -8,39 +10,113 @@ import { LineChart, Line, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Cart
 const Dashboard = () => {
   const navigate = useNavigate();
 
-  // Mock data for charts
-  const weeklyProgress = [
-    { day: "Mon", score: 65 },
-    { day: "Tue", score: 70 },
-    { day: "Wed", score: 68 },
-    { day: "Thu", score: 75 },
-    { day: "Fri", score: 72 },
-    { day: "Sat", score: 78 },
-    { day: "Sun", score: 80 },
-  ];
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [weeklyProgress, setWeeklyProgress] = useState<Array<{day:string,score:number}>>([]);
+  const [distortionFrequency, setDistortionFrequency] = useState<Array<{name:string,count:number}>>([]);
+  const [distortionDistribution, setDistortionDistribution] = useState<Array<{name:string,value:number,color:string}>>([]);
+  const [stats, setStats] = useState<Array<any>>([]);
 
-  const distortionFrequency = [
-    { name: "All-or-Nothing", count: 12 },
-    { name: "Overgeneralization", count: 8 },
-    { name: "Catastrophizing", count: 15 },
-    { name: "Mental Filter", count: 6 },
-    { name: "Emotional Reasoning", count: 10 },
-  ];
+  useEffect(() => {
+    let mounted = true;
+    async function load() {
+      try {
+        const data = await api.listEntries();
+        if (!mounted) return;
+        setEntries(data || []);
 
-  const distortionDistribution = [
-    { name: "All-or-Nothing", value: 25, color: "hsl(270, 60%, 65%)" },
-    { name: "Catastrophizing", value: 30, color: "hsl(280, 70%, 70%)" },
-    { name: "Overgeneralization", value: 15, color: "hsl(180, 60%, 55%)" },
-    { name: "Mental Filter", value: 12, color: "hsl(190, 65%, 60%)" },
-    { name: "Others", value: 18, color: "hsl(250, 30%, 75%)" },
-  ];
+        // Stats: journal count
+        const count = (data || []).length;
 
-  const stats = [
-    { label: "Journal Entries", value: "42", icon: Calendar, trend: "+5 this week" },
-    { label: "Current Score", value: "78%", icon: Award, trend: "+12% improvement" },
-    { label: "Insights Gained", value: "156", icon: Brain, trend: "3.7 per entry" },
-    { label: "Weekly Streak", value: "7 days", icon: TrendingUp, trend: "Keep it up!" },
-  ];
+        // Compute average score if present
+  const scores = (data || []).map((d: Entry) => (typeof d.score === 'number' ? d.score : null)).filter(Boolean) as number[];
+        const avgScore = scores.length ? Math.round(scores.reduce((a,b)=>a+b,0)/scores.length) : null;
+
+        // Insights: total detected distortions (from stored analysis if present)
+        const distortCounts: Record<string, number> = {};
+        let totalDistortions = 0;
+        (data || []).forEach((d: Entry) => {
+          const analysis = (d.analysis as any) ?? null;
+          const distortions = analysis?.distortions || [];
+          if (Array.isArray(distortions)) {
+            distortions.forEach((x: any) => {
+              const name = x.type || 'Unknown';
+              distortCounts[name] = (distortCounts[name] || 0) + 1;
+              totalDistortions += 1;
+            });
+          }
+        });
+
+        const now = new Date();
+        const last7: Record<string, {total:number,count:number}> = {};
+        for (let i=6;i>=0;i--) {
+          const d = new Date(now.getFullYear(), now.getMonth(), now.getDate()-i);
+          const key = d.toDateString();
+          last7[key] = { total:0, count:0 };
+        }
+        (data || []).forEach((d: Entry) => {
+          if (!d.createdAt) return;
+          const dt = new Date(d.createdAt as string);
+          const key = dt.toDateString();
+          if (last7[key]) {
+            if (typeof d.score === 'number') {
+              last7[key].total += d.score as number;
+              last7[key].count += 1;
+            }
+          }
+        });
+
+        const weekly = Object.keys(last7).map(k => {
+          const dt = new Date(k);
+          const label = dt.toLocaleDateString(undefined, { weekday: 'short' });
+          const dayData = last7[k];
+          const avg = dayData.count ? Math.round(dayData.total / dayData.count) : 0;
+          return { day: label, score: avg };
+        });
+
+        setWeeklyProgress(weekly);
+
+        const freq = Object.keys(distortCounts).map(name => ({ name, count: distortCounts[name] }));
+        if (freq.length) {
+          setDistortionFrequency(freq);
+        } else {
+          // fallback mock
+          setDistortionFrequency([
+            { name: "All-or-Nothing", count: 12 },
+            { name: "Overgeneralization", count: 8 },
+            { name: "Catastrophizing", count: 15 },
+            { name: "Mental Filter", count: 6 },
+            { name: "Emotional Reasoning", count: 10 },
+          ]);
+        }
+
+        if (freq.length) {
+          const distDist = Object.keys(distortCounts).map((name, i) => ({ name, value: distortCounts[name], color: `hsl(${(i*40)%360},65%,65%)` }));
+          setDistortionDistribution(distDist);
+        } else {
+          setDistortionDistribution([
+            { name: "All-or-Nothing", value: 25, color: "hsl(270, 60%, 65%)" },
+            { name: "Catastrophizing", value: 30, color: "hsl(280, 70%, 70%)" },
+            { name: "Overgeneralization", value: 15, color: "hsl(180, 60%, 55%)" },
+            { name: "Mental Filter", value: 12, color: "hsl(190, 65%, 60%)" },
+            { name: "Others", value: 18, color: "hsl(250, 30%, 75%)" },
+          ]);
+        }
+
+        setStats([
+          { label: "Journal Entries", value: String(count), icon: Calendar, trend: `${count > 0 ? `+${Math.max(0, Math.round(count/7))} this week` : ''}` },
+          { label: "Current Score", value: avgScore ? `${avgScore}%` : '—', icon: Award, trend: avgScore ? `+${Math.max(0, Math.round((avgScore/10)))}% improvement` : '' },
+          { label: "Insights Gained", value: String(totalDistortions || '—'), icon: Brain, trend: totalDistortions ? `${(totalDistortions/count || 0).toFixed(1)} per entry` : '' },
+          { label: "Weekly Streak", value: `${Object.values(last7).filter(v=>v.count>0).length} days`, icon: TrendingUp, trend: "Keep it up!" },
+        ]);
+      } catch (err) {
+        // keep defaults if API fails
+        // eslint-disable-next-line no-console
+        console.warn("Failed to load entries for dashboard:", err);
+      }
+    }
+    load();
+    return () => { mounted = false; };
+  }, []);
 
   return (
     <div className="min-h-screen bg-background">

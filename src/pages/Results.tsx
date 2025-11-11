@@ -1,49 +1,57 @@
 import { useLocation, useNavigate } from "react-router-dom";
-import { Brain, ArrowLeft, TrendingDown, AlertCircle, CheckCircle2, Lightbulb } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Brain, ArrowLeft, TrendingDown, AlertCircle, CheckCircle2, Lightbulb, Loader2 } from "lucide-react";
+import api, { Analysis } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
+import { Separator } from "@/components/ui/separator";
 
 const Results = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const text = location.state?.text || "";
+  const initialAnalysis = location.state?.analysis as Analysis | undefined;
+  const entryId = location.state?.entryId;
 
-  // Mock analysis results (replace with actual AI results)
-  const analysis = {
-    distortions: [
-      {
-        type: "All-or-Nothing Thinking",
-        severity: "high",
-        confidence: 85,
-        excerpt: "I always fail at everything",
-        explanation: "This statement shows extreme black-and-white thinking without acknowledging nuances or partial successes.",
-        reframe: "I've had some setbacks, but I've also had successes. Not everything is a complete failure."
-      },
-      {
-        type: "Overgeneralization",
-        severity: "medium",
-        confidence: 72,
-        excerpt: "Nobody likes me",
-        explanation: "Drawing a broad conclusion about all people based on limited experiences.",
-        reframe: "Some people may not connect with me, but others do appreciate and enjoy my company."
-      },
-      {
-        type: "Catastrophizing",
-        severity: "high",
-        confidence: 90,
-        excerpt: "This will be a disaster",
-        explanation: "Expecting the worst possible outcome without evidence.",
-        reframe: "This situation might be challenging, but I can handle it step by step."
+  const [analysis, setAnalysis] = useState<Analysis | null>(initialAnalysis ?? null);
+  const [isLoading, setIsLoading] = useState(!initialAnalysis && !!text);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    async function load() {
+      try {
+        if (initialAnalysis) return;
+        if (entryId) {
+          // Try fetching stored analysis for entry
+          const res = await api.getAnalysis(entryId);
+          if (!mounted) return;
+          if (res.status === 200) {
+            setAnalysis(res.data as Analysis);
+          } else if (res.status === 202) {
+            setError("Analysis is pending. It will appear once processing completes.");
+          } else {
+            setError("No analysis available for this entry.");
+          }
+        } else if (text) {
+          const res = await api.analyzeText(text);
+          if (!mounted) return;
+          setAnalysis(res as Analysis);
+        }
+      } catch (err: unknown) {
+        console.error(err);
+        if (!mounted) return;
+        const msg = err && typeof err === 'object' && 'message' in err ? (err as any).message : String(err);
+        setError(msg || "Failed to load analysis");
+      } finally {
+        if (mounted) setIsLoading(false);
       }
-    ],
-    overallScore: 68,
-    positivePatterns: [
-      "Shows self-awareness about feelings",
-      "Willingness to reflect on thoughts"
-    ]
-  };
+    }
+    load();
+    return () => { mounted = false; };
+  }, [initialAnalysis, text, entryId]);
 
   const getSeverityColor = (severity: string) => {
     switch (severity) {
@@ -54,7 +62,7 @@ const Results = () => {
     }
   };
 
-  if (!text) {
+  if (!text && !analysis) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <Card className="p-8 text-center space-y-4 max-w-md">
@@ -66,6 +74,36 @@ const Results = () => {
       </div>
     );
   }
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <Card className="p-8 text-center space-y-4 max-w-md">
+          <Loader2 className="w-12 h-12 mx-auto animate-spin text-primary" />
+          <h2 className="text-xl font-semibold">Analyzing...</h2>
+          <p className="text-muted-foreground">This may take a few seconds.</p>
+        </Card>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <Card className="p-8 text-center space-y-4 max-w-md">
+          <AlertCircle className="w-12 h-12 mx-auto text-muted-foreground" />
+          <h2 className="text-xl font-semibold">Analysis Unavailable</h2>
+          <p className="text-muted-foreground">{error}</p>
+          <Button onClick={() => navigate("/journal")}>Back to Journal</Button>
+        </Card>
+      </div>
+    );
+  }
+
+  // Primary emotion and percent (fallback to overallScore if not available)
+  const primaryEmotion = (analysis as any)?.model?.emotion_analysis?.primary_emotion ?? null;
+  const primaryEmotionScore = (analysis as any)?.model?.emotion_analysis?.primary_emotion_score ?? null;
+  const primaryPercent = primaryEmotionScore != null ? Math.round(primaryEmotionScore * 100) : (analysis?.overallScore ?? 0);
 
   return (
     <div className="min-h-screen bg-background">
@@ -98,16 +136,20 @@ const Results = () => {
             </p>
           </div>
 
-          {/* Overall Score */}
+          {/* Primary Emotion (uses model primary_emotion_score for the bar) */}
           <Card className="p-6 shadow-medium">
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="text-2xl font-semibold">Mental Clarity Score</h2>
-                <span className="text-3xl font-bold text-primary">{analysis.overallScore}%</span>
+                <h2 className="text-2xl font-semibold">{primaryEmotion ? `Primary Emotion: ${primaryEmotion}` : "Primary Emotion"}</h2>
+                <span className="text-3xl font-bold text-primary">{primaryPercent}%</span>
               </div>
-              <Progress value={analysis.overallScore} className="h-3" />
+              <Progress value={primaryPercent} className="h-3" />
               <p className="text-sm text-muted-foreground">
-                This score reflects the overall balance of your thinking patterns. Higher scores indicate more balanced, rational thinking.
+                {primaryEmotion ? (
+                  <>This shows the model's most prominent emotion and its confidence.</>
+                ) : (
+                  <>No primary emotion detected — showing overall mental clarity score instead.</>
+                )}
               </p>
             </div>
           </Card>
@@ -152,21 +194,123 @@ const Results = () => {
             </div>
           </div>
 
-          {/* Positive Patterns */}
-          <Card className="p-6 bg-gradient-secondary/10 border-secondary">
-            <h2 className="text-xl font-semibold mb-4 flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-success" />
-              Positive Patterns Identified
-            </h2>
-            <ul className="space-y-2">
-              {analysis.positivePatterns.map((pattern, index) => (
-                <li key={index} className="flex items-start gap-2">
-                  <CheckCircle2 className="w-5 h-5 text-success mt-0.5 flex-shrink-0" />
-                  <span className="text-sm">{pattern}</span>
-                </li>
-              ))}
-            </ul>
-          </Card>
+          {/* Detailed Model Breakdown (from API model) */}
+          {analysis.model && (
+            <Card className="p-6 shadow-medium">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-2xl font-semibold">Detailed Model Breakdown</h2>
+                </div>
+
+                {/* Input text & flags */}
+                <div className="grid md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <p className="text-sm font-medium">Input Text</p>
+                    <div className="bg-muted/50 p-3 rounded-lg border-l-4 border-l-primary">
+                      <p className="text-sm italic">"{(analysis.model as any).text ?? "-"}"</p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <p className="text-sm font-medium">Distortion Score</p>
+                    <div className="flex items-center gap-3">
+                      <span className="text-3xl font-bold text-primary">{((analysis.model as any).distortion_score ?? 0).toFixed(2)}</span>
+                      <Badge variant={(analysis.model as any).is_distorted ? "destructive" : "secondary"}>
+                        {(analysis.model as any).is_distorted ? "Distorted" : "Not Distorted"}
+                      </Badge>
+                    </div>
+                  </div>
+                </div>
+
+                <Separator />
+
+                {/* Emotion analysis */}
+                {((analysis.model as any).emotion_analysis) && (
+                  <div className="space-y-3">
+                    <h3 className="text-lg font-semibold">Emotion Analysis</h3>
+                    <div className="grid md:grid-cols-3 gap-4">
+                      <div className="space-y-1">
+                        <p className="text-sm font-medium">Primary Emotion</p>
+                        <div className="flex items-center gap-3">
+                          <span className="text-xl font-bold">{(analysis.model as any).emotion_analysis.primary_emotion}</span>
+                          <Badge variant="outline">{(((analysis.model as any).emotion_analysis.primary_emotion_score ?? 0) * 100).toFixed(1)}%</Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground">Overall sentiment: {(analysis.model as any).emotion_analysis.overall_sentiment}</p>
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <p className="text-sm font-medium">Emotion Scores</p>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2">
+                          {Object.entries((analysis.model as any).emotion_analysis.emotions || {}).map(([k, v]) => {
+                            const raw = Number(v) || 0;
+                            const percent = raw * 100;
+                            const pctRounded = Math.round(percent);
+                            return (
+                              <div key={k} className="bg-muted p-2 rounded-md text-sm">
+                                <div className="flex items-center justify-between">
+                                  <span className="capitalize">{k}</span>
+                                  <span className="font-medium">{percent.toFixed(2)}%</span>
+                                </div>
+                                {/* Show a small progress bar only if percent >= 1% */}
+                                {pctRounded >= 1 && (
+                                  <div className="mt-2">
+                                    <Progress value={pctRounded} className="h-2" />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid md:grid-cols-2 gap-4">
+                      <div>
+                        <p className="text-sm font-medium">TextBlob Sentiment</p>
+                        <div className="text-sm text-muted-foreground">
+                          <div>Polarity: {((analysis.model as any).emotion_analysis.textblob_sentiment?.polarity ?? "-")}</div>
+                          <div>Subjectivity: {((analysis.model as any).emotion_analysis.textblob_sentiment?.subjectivity ?? "-")}</div>
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium">Vader Sentiment</p>
+                        <div className="text-sm text-muted-foreground">
+                          <div>Compound: {((analysis.model as any).emotion_analysis.vader_sentiment?.compound ?? "-")}</div>
+                          <div>Neg: {((analysis.model as any).emotion_analysis.vader_sentiment?.neg ?? "-")}</div>
+                          <div>Neu: {((analysis.model as any).emotion_analysis.vader_sentiment?.neu ?? "-")}</div>
+                          <div>Pos: {((analysis.model as any).emotion_analysis.vader_sentiment?.pos ?? "-")}</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <Separator />
+
+                {/* distortions_detected object if present */}
+                {((analysis.model as any).distortions_detected) && (
+                  <>
+                    <Separator />
+                    <div className="space-y-2">
+                      <h3 className="text-lg font-semibold">Distortions Detected (Model)</h3>
+                      <div className="grid sm:grid-cols-2 gap-2 text-sm">
+                        {Object.entries((analysis.model as any).distortions_detected || {}).map(([k, v]) => (
+                          <div key={k} className="bg-muted p-2 rounded-md">
+                            <div className="font-medium capitalize">{k}</div>
+                            <div className="text-xs text-muted-foreground">
+                              <pre className="whitespace-pre-wrap text-[13px] leading-snug bg-muted/30 p-2 rounded">
+{JSON.stringify(v, null, 2)}
+                              </pre>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </Card>
+          )}
 
           {/* Action Buttons */}
           <div className="flex flex-col sm:flex-row gap-4 justify-center pt-4">
